@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Runtime Guesser</title>
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+
+  <main id="app">
+
+    <!-- Persistent poster — never unmounts, just changes what it shows -->
+    <div class="poster-frame" id="poster-frame">
+      <div class="poster-window">
+        <img class="poster-layer" id="poster-current" src="" alt="" />
+        <img class="poster-layer" id="poster-next" src="" alt="" />
+        <div class="curtain curtain-left" id="curtain-left"></div>
+        <div class="curtain curtain-right" id="curtain-right"></div>
+      </div>
+    </div>
+
+    <!-- ===================== HOME STAGE ===================== -->
+    <div id="home-content" class="stage-content">
+      <h1>🎬 Runtime Guesser</h1>
+      <p class="subtitle">You'll see a movie poster. Guess its runtime in minutes. Closer guesses score more points.</p>
+
+      <div class="round-picker">
+        <span class="label">Round length</span>
+        <div class="btn-group">
+          <button class="round-btn selected" data-rounds="5">5 movies</button>
+          <button class="round-btn" data-rounds="10">10 movies</button>
+        </div>
+      </div>
+
+      <button id="btn-start" class="primary-btn">Start Game</button>
+      <p id="home-error" class="error-text"></p>
+      <p id="home-loading" class="hint-text" hidden>Loading movie pool…</p>
+    </div>
+
+    <!-- ===================== ROUND STAGE ===================== -->
+    <div id="round-content" class="stage-content" hidden>
+      <div class="round-header">
+        <span id="round-progress">Movie 1 of 5</span>
+        <span id="round-total-score">Score: 0</span>
+      </div>
+
+      <h2 id="movie-title"></h2>
+      <p id="movie-meta"></p>
+
+      <div id="guess-area">
+        <label>Your guess</label>
+
+        <div class="guess-mode-toggle">
+          <button type="button" class="mode-btn selected" data-mode="minutes">Minutes</button>
+          <button type="button" class="mode-btn" data-mode="hm">Hours + minutes</button>
+        </div>
+
+        <div class="guess-row">
+          <div class="guess-inputs" id="guess-inputs-minutes">
+            <input type="number" id="guess-input-minutes" min="1" max="600" placeholder="e.g. 118" autocomplete="off" />
+          </div>
+          <div class="guess-inputs" id="guess-inputs-hm" hidden>
+            <input type="number" id="guess-input-hours" min="0" max="10" placeholder="0" autocomplete="off" />
+            <span class="hm-sep">hours</span>
+            <input type="number" id="guess-input-mins" min="0" max="59" placeholder="0" autocomplete="off" />
+            <span class="hm-sep">minutes</span>
+          </div>
+          <button id="btn-guess" class="primary-btn">Guess</button>
+        </div>
+      </div>
+
+      <div id="reveal-area" hidden>
+        <p id="reveal-guess"></p>
+        <p id="reveal-actual"></p>
+        <p id="reveal-diff"></p>
+        <p id="reveal-points"></p>
+        <button id="btn-next" class="primary-btn">Next Movie</button>
+      </div>
+    </div>
+
+    <!-- ===================== FINAL STAGE ===================== -->
+    <div id="final-content" class="stage-content" hidden>
+      <h1>Final Score</h1>
+      <p id="final-score" class="final-score"></p>
+      <table id="final-table">
+        <thead>
+          <tr><th>#</th><th>Movie</th><th>Actual</th><th>Guess</th><th>Off by</th><th>Points</th></tr>
+        </thead>
+        <tbody id="final-table-body"></tbody>
+      </table>
+      <button id="btn-play-again" class="primary-btn">Play Again</button>
+    </div>
+
+  </main>
+
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
