@@ -17,9 +17,15 @@ const TMDB_API_KEY = "14f7ab60fc8bd14ed718ec536e45e0a3";
 // MAX_POINTS is what you get for a dead-on guess.
 // POINTS_LOST_PER_MINUTE is how many points you lose for each minute
 // you're off, in either direction. Score never goes below 0 for a round.
+//
+// HINT_COSTS applies in Hard mode only: the points deducted for each
+// hint you reveal (1st hint costs the first number, 2nd costs the
+// second, etc). If you reveal more hints than there are numbers here,
+// the last value repeats.
 const SCORING = {
   MAX_POINTS: 5000,
   POINTS_LOST_PER_MINUTE: 90,
+  HINT_COSTS: [200, 400, 600, 800],
 };
 
 
@@ -179,6 +185,6 @@ const MOVIE_POOL = [
 ];
 
 
-// 4) ROUND LENGTH OPTIONS
+// 4) ROUND LENGTH
 // -------------------------------------------------------------
-const ROUND_LENGTH_OPTIONS = [5, 10];
+const ROUND_LENGTH = 5;

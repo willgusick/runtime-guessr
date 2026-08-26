@@ -23,14 +23,15 @@
     <!-- ===================== HOME STAGE ===================== -->
     <div id="home-content" class="stage-content">
       <h1>🎬 Runtime Guesser</h1>
-      <p class="subtitle">You'll see a movie poster. Guess its runtime in minutes. Closer guesses score more points.</p>
+      <p class="subtitle">Guess the movie's runtime in minutes. Closer guesses score more points.</p>
 
-      <div class="round-picker">
-        <span class="label">Round length</span>
+      <div class="difficulty-picker">
+        <span class="label">Difficulty</span>
         <div class="btn-group">
-          <button class="round-btn selected" data-rounds="5">5 movies</button>
-          <button class="round-btn" data-rounds="10">10 movies</button>
+          <button class="diff-btn selected" data-difficulty="easy">Easy</button>
+          <button class="diff-btn" data-difficulty="hard">Hard</button>
         </div>
+        <p class="difficulty-hint" id="difficulty-hint">Poster, year, director, and lead actors shown up front.</p>
       </div>
 
       <button id="btn-start" class="primary-btn">Start Game</button>
@@ -45,8 +46,15 @@
         <span id="round-total-score">Score: 0</span>
       </div>
 
-      <h2 id="movie-title"></h2>
-      <p id="movie-meta"></p>
+      <div class="movie-info">
+        <p id="info-line"></p>
+        <p id="info-cast" hidden></p>
+      </div>
+
+      <div id="hint-panel" hidden>
+        <div id="hint-revealed"></div>
+        <button id="btn-hint" type="button" class="secondary-btn">Reveal hint</button>
+      </div>
 
       <div id="guess-area">
         <label>Your guess</label>
@@ -71,6 +79,7 @@
       </div>
 
       <div id="reveal-area" hidden>
+        <p id="reveal-title"></p>
         <p id="reveal-guess"></p>
         <p id="reveal-actual"></p>
         <p id="reveal-diff"></p>

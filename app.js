@@ -1,12 +1,12 @@
 // ============================================================
 // RUNTIME GUESSER — GAME LOGIC
 // You shouldn't need to edit this file to customize the game —
-// see config.js for API key, scoring, and the movie pool.
+// see config.js for API key, scoring, hint costs, and the movie pool.
 // ============================================================
 
 const TMDB_BASE = "https://api.themoviedb.org/3";
 const POSTER_BASE = "https://image.tmdb.org/t/p/w500";
-const CACHE_KEY = "runtimeGuesserCache_v1";
+const CACHE_KEY = "runtimeGuesserCache_v2"; // bumped: now includes director/cast/genres/tagline
 
 const IDLE_SHUFFLE_INTERVAL_MS = 3000;
 const WHEEL_SPIN_DURATION_MS = 1500;
@@ -39,15 +39,22 @@ const el = {
   curtainLeft: document.getElementById("curtain-left"),
   curtainRight: document.getElementById("curtain-right"),
 
-  roundBtns: document.querySelectorAll(".round-btn"),
+  diffBtns: document.querySelectorAll(".diff-btn"),
+  difficultyHint: document.getElementById("difficulty-hint"),
   startBtn: document.getElementById("btn-start"),
   homeError: document.getElementById("home-error"),
   homeLoading: document.getElementById("home-loading"),
 
   roundProgress: document.getElementById("round-progress"),
   roundTotalScore: document.getElementById("round-total-score"),
-  title: document.getElementById("movie-title"),
-  meta: document.getElementById("movie-meta"),
+
+  infoLine: document.getElementById("info-line"),
+  infoCast: document.getElementById("info-cast"),
+
+  hintPanel: document.getElementById("hint-panel"),
+  hintRevealed: document.getElementById("hint-revealed"),
+  hintBtn: document.getElementById("btn-hint"),
+
   guessArea: document.getElementById("guess-area"),
   modeBtns: document.querySelectorAll(".mode-btn"),
   guessInputsMinutes: document.getElementById("guess-inputs-minutes"),
@@ -56,7 +63,9 @@ const el = {
   guessInputHours: document.getElementById("guess-input-hours"),
   guessInputMins: document.getElementById("guess-input-mins"),
   guessBtn: document.getElementById("btn-guess"),
+
   revealArea: document.getElementById("reveal-area"),
+  revealTitle: document.getElementById("reveal-title"),
   revealGuess: document.getElementById("reveal-guess"),
   revealActual: document.getElementById("reveal-actual"),
   revealDiff: document.getElementById("reveal-diff"),
@@ -68,14 +77,23 @@ const el = {
   playAgainBtn: document.getElementById("btn-play-again"),
 };
 
+const DIFFICULTY_HINTS = {
+  easy: "Poster, year, director, and lead actors shown up front.",
+  hard: "Only year and director shown. Reveal more — genre, tagline, cast — at the cost of points.",
+};
+
 // ---------- Game state ----------
-let selectedRoundLength = ROUND_LENGTH_OPTIONS[0];
+let difficulty = "easy"; // "easy" or "hard"
 let guessMode = "minutes"; // "minutes" or "hm"
+
 let state = {
   movies: [],
   currentIndex: 0,
   totalScore: 0,
   results: [],
+  hintQueue: [],
+  hintsRevealedThisMovie: 0,
+  hintDeduction: 0,
 };
 
 let currentStage = null;
@@ -111,8 +129,6 @@ function showStage(name) {
 function revealStage(target) {
   target.hidden = false;
   target.classList.add("fade-out");
-  // Force reflow so the browser registers the starting opacity before
-  // we remove the class and transition it back in.
   void target.offsetWidth;
   target.classList.remove("fade-out");
 }
@@ -172,11 +188,32 @@ async function resolveMovie(poolEntry) {
     return null;
   }
 
+  let director = "";
+  let cast = [];
+  try {
+    const creditsUrl = new URL(`${TMDB_BASE}/movie/${match.id}/credits`);
+    creditsUrl.searchParams.set("api_key", TMDB_API_KEY);
+    const creditsRes = await fetch(creditsUrl);
+    if (creditsRes.ok) {
+      const credits = await creditsRes.json();
+      const directorEntry = (credits.crew || []).find(c => c.job === "Director");
+      director = directorEntry ? directorEntry.name : "";
+      cast = (credits.cast || []).slice(0, 5).map(c => c.name);
+    }
+  } catch (err) {
+    // Non-fatal — the round still works with just year/runtime/poster.
+    console.warn(`Couldn't load credits for "${poolEntry}": ${err.message}`);
+  }
+
   const movie = {
     title: details.title,
     year: (details.release_date || "").slice(0, 4),
     runtime: details.runtime,
     posterPath: details.poster_path,
+    genres: (details.genres || []).map(g => g.name),
+    tagline: details.tagline || "",
+    director,
+    cast,
   };
 
   cache[poolEntry] = movie;
@@ -220,9 +257,6 @@ function posterUrl(movie) {
 // Poster animations
 // ============================================================
 
-// Instantly resets both layers to their resting position with no
-// transition — used before/after every animation so the next one
-// starts clean.
 function resetPosterLayers() {
   el.posterCurrent.style.transition = "none";
   el.posterNext.style.transition = "none";
@@ -231,9 +265,7 @@ function resetPosterLayers() {
   void el.posterCurrent.offsetWidth;
 }
 
-// Vertical "wheel" spin used for idle shuffling on the home screen —
-// the current poster spins down out of view while the next one drops
-// in from above, like they're mounted on a reel.
+// Vertical "wheel" spin used for idle shuffling on the home screen.
 function wheelSpinTo(src) {
   return new Promise(resolve => {
     resetPosterLayers();
@@ -272,9 +304,16 @@ function openCurtains() {
   });
 }
 
-// Fades the poster frame out, then removes it from layout entirely so
-// it stops reserving vertical space (otherwise content below it sits
-// too low, offset by the poster's height).
+function resetCurtainsInstant() {
+  el.curtainLeft.style.transition = "none";
+  el.curtainRight.style.transition = "none";
+  el.curtainLeft.style.transform = "translateX(-100%)";
+  el.curtainRight.style.transform = "translateX(100%)";
+  void el.curtainLeft.offsetWidth;
+  el.curtainLeft.style.transition = "";
+  el.curtainRight.style.transition = "";
+}
+
 function hidePosterFrame() {
   el.posterFrame.classList.add("stage-hidden");
   setTimeout(() => {
@@ -290,26 +329,15 @@ function showPosterFrame() {
   el.posterFrame.classList.remove("stage-hidden");
 }
 
-// Snaps curtains back to fully open with no animation — used when
-// returning to the home screen so they're not stuck closed from the
-// end of the previous game.
-function resetCurtainsInstant() {
-  el.curtainLeft.style.transition = "none";
-  el.curtainRight.style.transition = "none";
-  el.curtainLeft.style.transform = "translateX(-100%)";
-  el.curtainRight.style.transform = "translateX(100%)";
-  void el.curtainLeft.offsetWidth;
-  el.curtainLeft.style.transition = "";
-  el.curtainRight.style.transition = "";
-}
-
 // Swaps the poster behind closed curtains, then opens them — with a
 // beat of stillness while fully closed, like a real curtain change.
+// In hard mode the poster stays blurred until the player guesses.
 async function revealMovieBehindCurtain(movie) {
   await closeCurtains();
   el.posterCurrent.src = posterUrl(movie);
   el.posterCurrent.onerror = () => { el.posterCurrent.src = POSTER_PLACEHOLDER; };
   resetPosterLayers();
+  el.posterCurrent.classList.toggle("poster-blurred", difficulty === "hard");
   await new Promise(resolve => setTimeout(resolve, CURTAIN_PAUSE_MS));
   await openCurtains();
 }
@@ -320,6 +348,7 @@ async function revealMovieBehindCurtain(movie) {
 
 async function startIdleShuffle() {
   stopIdleShuffle();
+  el.posterCurrent.classList.remove("poster-blurred");
 
   const candidates = shuffle(MOVIE_POOL);
   idleShufflePosters = [];
@@ -330,8 +359,7 @@ async function startIdleShuffle() {
       const movie = await resolveMovie(entry);
       if (movie) idleShufflePosters.push(movie);
     } catch (err) {
-      // Decorative only — ignore failures, the real game screen will
-      // surface any actual problems when the player starts a round.
+      // Decorative only — ignore failures here.
     }
   }
 
@@ -364,8 +392,6 @@ function scoreGuess(guess, actual) {
   return { diff, points };
 }
 
-// Formats a total-minutes value to match whichever guess mode is
-// currently active, so the reveal always speaks the player's own units.
 function formatMinutes(total) {
   if (guessMode === "hm") {
     const hours = Math.floor(total / 60);
@@ -378,21 +404,93 @@ function formatMinutes(total) {
 }
 
 // ============================================================
+// Hints (Hard mode)
+// ============================================================
+
+// Builds the ordered hint queue for a movie, skipping any hint type the
+// movie doesn't actually have data for (e.g. no tagline on TMDb).
+function buildHintQueue(movie) {
+  const queue = [];
+
+  if (movie.genres && movie.genres.length) {
+    queue.push({ label: "Genre", value: movie.genres.slice(0, 2).join(", ") });
+  }
+  if (movie.tagline) {
+    queue.push({ label: "Tagline", value: `"${movie.tagline}"` });
+  }
+  if (movie.cast && movie.cast[0]) {
+    queue.push({ label: "Lead actor", value: movie.cast[0] });
+  }
+  if (movie.cast && movie.cast.length > 1) {
+    queue.push({ label: "More cast", value: movie.cast.slice(1, 4).join(", ") });
+  }
+
+  return queue;
+}
+
+function nextHintCost() {
+  const idx = Math.min(state.hintsRevealedThisMovie, SCORING.HINT_COSTS.length - 1);
+  return SCORING.HINT_COSTS[idx];
+}
+
+function updateHintButton() {
+  if (state.hintQueue.length === 0) {
+    el.hintBtn.disabled = true;
+    el.hintBtn.textContent = "No more hints";
+    return;
+  }
+  el.hintBtn.disabled = false;
+  el.hintBtn.textContent = `Reveal hint · −${nextHintCost()} pts`;
+}
+
+function revealHint() {
+  if (state.hintQueue.length === 0) return;
+
+  const cost = nextHintCost();
+  const hint = state.hintQueue.shift();
+  state.hintsRevealedThisMovie += 1;
+  state.hintDeduction += cost;
+
+  const p = document.createElement("p");
+  p.innerHTML = `<strong>${hint.label}:</strong> ${hint.value}`;
+  el.hintRevealed.appendChild(p);
+
+  updateHintButton();
+}
+
+// ============================================================
 // Round rendering
 // ============================================================
 
-function renderMovieText(index) {
+function renderMovie(index) {
   const movie = state.movies[index];
+
   el.roundProgress.textContent = `Movie ${index + 1} of ${state.movies.length}`;
   el.roundTotalScore.textContent = `Score: ${state.totalScore}`;
-  el.title.textContent = movie.title;
-  el.meta.textContent = movie.year ? `Released ${movie.year}` : "";
+
+  const directorText = movie.director ? `Directed by ${movie.director}` : "Director unknown";
+  el.infoLine.textContent = movie.year ? `${movie.year} · ${directorText}` : directorText;
+
+  if (difficulty === "easy") {
+    el.infoCast.hidden = false;
+    el.infoCast.textContent = movie.cast.length ? `Starring ${movie.cast.slice(0, 2).join(", ")}` : "";
+    el.hintPanel.hidden = true;
+  } else {
+    el.infoCast.hidden = true;
+    el.hintPanel.hidden = false;
+    state.hintQueue = buildHintQueue(movie);
+    state.hintsRevealedThisMovie = 0;
+    state.hintDeduction = 0;
+    el.hintRevealed.innerHTML = "";
+    updateHintButton();
+  }
 
   el.guessInputMinutes.value = "";
   el.guessInputHours.value = "";
   el.guessInputMins.value = "";
   el.guessArea.hidden = false;
   el.revealArea.hidden = true;
+  el.revealArea.classList.remove("anim-good", "anim-bad", "anim-exact");
 
   if (guessMode === "minutes") {
     el.guessInputMinutes.focus();
@@ -429,7 +527,8 @@ function submitGuess() {
   }
 
   const movie = state.movies[state.currentIndex];
-  const { diff, points } = scoreGuess(guess, movie.runtime);
+  const { diff, points: basePoints } = scoreGuess(guess, movie.runtime);
+  const points = Math.max(0, basePoints - state.hintDeduction);
   state.totalScore += points;
   state.results.push({
     title: movie.title,
@@ -439,6 +538,9 @@ function submitGuess() {
     points,
   });
 
+  el.posterCurrent.classList.remove("poster-blurred");
+
+  el.revealTitle.textContent = `${movie.title}${movie.year ? ` (${movie.year})` : ""}`;
   el.revealGuess.textContent = `Your guess: ${formatMinutes(guess)}`;
   el.revealActual.textContent = `Actual runtime: ${formatMinutes(movie.runtime)}`;
   el.revealDiff.textContent =
@@ -447,6 +549,16 @@ function submitGuess() {
       : `${guess > movie.runtime ? "Too high" : "Too low"} by ${diff} minute${diff === 1 ? "" : "s"}`;
   el.revealPoints.textContent = `+${points} points`;
   el.roundTotalScore.textContent = `Score: ${state.totalScore}`;
+
+  el.revealArea.classList.remove("anim-good", "anim-bad", "anim-exact");
+  void el.revealArea.offsetWidth;
+  if (diff === 0) {
+    el.revealArea.classList.add("anim-exact");
+  } else if (diff <= 5) {
+    el.revealArea.classList.add("anim-good");
+  } else if (diff >= 20) {
+    el.revealArea.classList.add("anim-bad");
+  }
 
   el.guessArea.hidden = true;
   el.revealArea.hidden = false;
@@ -459,7 +571,7 @@ async function nextMovie() {
   if (state.currentIndex < state.movies.length) {
     const movie = state.movies[state.currentIndex];
     await revealMovieBehindCurtain(movie);
-    renderMovieText(state.currentIndex);
+    renderMovie(state.currentIndex);
   } else {
     await closeCurtains();
     showFinalScreen();
@@ -503,20 +615,28 @@ async function startGame() {
   el.startBtn.disabled = true;
 
   try {
-    const movies = await pickMovies(selectedRoundLength);
-    if (movies.length < selectedRoundLength) {
+    const movies = await pickMovies(ROUND_LENGTH);
+    if (movies.length < ROUND_LENGTH) {
       throw new Error(
-        `Only found ${movies.length}/${selectedRoundLength} movies. ` +
+        `Only found ${movies.length}/${ROUND_LENGTH} movies. ` +
         `Check your TMDb API key in config.js, or add more titles to MOVIE_POOL.`
       );
     }
 
-    state = { movies, currentIndex: 0, totalScore: 0, results: [] };
+    state = {
+      movies,
+      currentIndex: 0,
+      totalScore: 0,
+      results: [],
+      hintQueue: [],
+      hintsRevealedThisMovie: 0,
+      hintDeduction: 0,
+    };
 
     stopIdleShuffle();
     showStage("round");
     await revealMovieBehindCurtain(movies[0]);
-    renderMovieText(0);
+    renderMovie(0);
   } catch (err) {
     el.homeError.textContent = err.message;
   } finally {
@@ -536,11 +656,12 @@ function resetToHome() {
 // Event listeners
 // ============================================================
 
-el.roundBtns.forEach(btn => {
+el.diffBtns.forEach(btn => {
   btn.addEventListener("click", () => {
-    el.roundBtns.forEach(b => b.classList.remove("selected"));
+    el.diffBtns.forEach(b => b.classList.remove("selected"));
     btn.classList.add("selected");
-    selectedRoundLength = Number(btn.dataset.rounds);
+    difficulty = btn.dataset.difficulty;
+    el.difficultyHint.textContent = DIFFICULTY_HINTS[difficulty];
   });
 });
 
@@ -565,6 +686,7 @@ el.modeBtns.forEach(btn => {
 });
 
 el.startBtn.addEventListener("click", startGame);
+el.hintBtn.addEventListener("click", revealHint);
 el.guessBtn.addEventListener("click", submitGuess);
 [el.guessInputMinutes, el.guessInputHours, el.guessInputMins].forEach(input => {
   input.addEventListener("keydown", e => {
